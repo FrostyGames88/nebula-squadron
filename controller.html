@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#05030f">
+<title>Nebula Squadron controller</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Exo+2:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* Phone controller for Nebula Squadron. Left half = joystick, right half = big button. */
+:root{--c:#8a7cff;--ink:#e9ecff;--dim:#9aa3d6}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;background:#05030f;color:var(--ink);font:16px/1.4 "Exo 2",system-ui,sans-serif;overflow:hidden;touch-action:none}
+h1{font:900 26px Orbitron,sans-serif;margin:0 0 6px;text-align:center}
+button{font:700 18px Orbitron,sans-serif;color:var(--ink);background:rgba(80,90,220,.35);border:1px solid rgba(150,160,255,.6);border-radius:14px;min-height:52px;padding:0 20px}
+button:active{background:rgba(255,207,74,.45)}
+#join{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px}
+#join input{font:900 34px Orbitron,sans-serif;width:200px;text-align:center;text-transform:uppercase;letter-spacing:.2em;border-radius:14px;border:2px solid var(--c);background:#120f33;color:#fff;padding:8px}
+#msg{color:var(--dim);text-align:center;min-height:1.4em}
+#pad{position:fixed;inset:0;display:none;flex-direction:column}
+#top{display:flex;align-items:center;gap:12px;padding:8px 14px;border-bottom:1px solid rgba(140,150,255,.25)}
+#who{font:900 18px Orbitron,sans-serif;color:var(--c);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#who small{display:block;font:600 12px "Exo 2",sans-serif;color:var(--dim)}
+.bar{height:10px;width:110px;background:#222;border-radius:5px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:#5ef2b0}
+#ultbar i{background:#8a7cff}
+#ultbar.ready i{background:#ffd36b}
+#area{flex:1;display:flex;min-height:0}
+#stick{flex:1;position:relative;border-right:1px solid rgba(140,150,255,.15)}
+#stick .hint,#right .hint{position:absolute;left:0;right:0;top:12px;text-align:center;color:var(--dim);font-size:13px}
+#knob,#base{position:absolute;border-radius:50%;pointer-events:none;display:none}
+#base{width:140px;height:140px;margin:-70px;border:2px solid rgba(150,160,255,.5)}
+#knob{width:64px;height:64px;margin:-32px;background:var(--c);opacity:.85}
+#right{flex:1;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:12px}
+#big{width:min(42vw,40vh,220px);height:min(42vw,40vh,220px);border-radius:50%;font-size:22px;background:radial-gradient(circle at 40% 35%,#fff3,transparent 60%),var(--c);color:#111;border:4px solid #fff8}
+#big.ready{box-shadow:0 0 40px #ffd36b;border-color:#ffd36b}
+#btns{display:flex;gap:14px;align-items:center}
+#fire{width:min(38vw,36vh,200px);height:min(38vw,36vh,200px);border-radius:50%;font-size:22px;background:#e9ecff;color:#111;border:4px solid #fff8;display:none}
+#fire.on{background:#9aa3d6}
+.playing #big{width:min(26vw,28vh,150px);height:min(26vw,28vh,150px);font-size:18px}
+#pick{display:flex;gap:10px}
+#pick button{min-width:64px}
+#small{display:flex;gap:10px}
+</style>
+</head>
+<body>
+<section id="join">
+  <h1>NEBULA SQUADRON</h1>
+  <p style="margin:0;color:var(--dim);text-align:center">Enter the room code shown on the laptop.</p>
+  <input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" inputmode="text" aria-label="Room code">
+  <button id="go">Connect</button>
+  <div id="msg"></div>
+</section>
+
+<section id="pad">
+  <div id="top">
+    <div id="who">Connecting...<small></small></div>
+    <div><div class="bar" id="hpbar"><i></i></div><div style="height:6px"></div><div class="bar" id="ultbar"><i></i></div></div>
+  </div>
+  <div id="area">
+    <div id="stick"><div class="hint">Drag here to steer</div><div id="base"></div><div id="knob"></div></div>
+    <div id="right">
+      <div class="hint" id="rhint"></div>
+      <div id="btns"><button id="fire">FIRE</button><button id="big">JOIN</button></div>
+      <div id="pick"><button data-d="-1" aria-label="Previous character">◀</button><button data-d="1" aria-label="Next character">▶</button></div>
+      <div id="small"><button data-nav="-1" aria-label="Previous menu option">▲</button><button data-nav="1" aria-label="Next menu option">▼</button><button id="pause">Pause</button></div>
+    </div>
+  </div>
+</section>
+
+<script src="lib/peerjs.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+// A stable id for this phone, so it gets its own ship back after a reconnect or a loaded save.
+let pid = null;
+try { pid = localStorage.getItem('nebsq.pid'); if (!pid) { pid = 'p' + Math.random().toString(36).slice(2, 10); localStorage.setItem('nebsq.pid', pid); } } catch (e) { pid = 'p' + Math.random().toString(36).slice(2, 10); }
+
+function peerOpts() {
+  const ph = params.get('peerhost'); if (!ph) return { debug: 0 };
+  const [host, port] = ph.split(':'); return { host, port: +port || 9000, path: '/', secure: false, debug: 0 };
+}
+let peer = null, conn = null, roomCode = '', state = {};
+$('code').value = (params.get('room') || '').toUpperCase();
+
+function connect() {
+  roomCode = $('code').value.trim().toUpperCase();
+  if (!/^[A-Z]{4}$/.test(roomCode)) { $('msg').textContent = 'The room code is 4 letters.'; return; }
+  if (!window.Peer) { $('msg').textContent = 'Could not load the connection library. Check your internet.'; return; }
+  $('msg').textContent = 'Connecting...';
+  if (!peer || peer.destroyed) {
+    peer = new Peer(undefined, peerOpts());
+    peer.on('open', openConn);
+    peer.on('error', e => { $('msg').textContent = e.type === 'peer-unavailable' ? 'Room not found. Check the code on the laptop.' : 'Connection problem: ' + e.type; showJoin(); });
+  } else openConn();
+  try { navigator.wakeLock && navigator.wakeLock.request('screen'); } catch (e) {}
+}
+function openConn() {
+  conn = peer.connect('nebsq-' + roomCode.toLowerCase(), { metadata: { pid }, reliable: true });
+  conn.on('open', () => { $('join').style.display = 'none'; $('pad').style.display = 'flex'; history.replaceState(null, '', location.pathname + '?room=' + roomCode + (params.get('peerhost') ? '&peerhost=' + params.get('peerhost') : '')); });
+  conn.on('data', onState);
+  conn.on('close', () => { $('who').firstChild.textContent = 'Reconnecting...'; setTimeout(() => { if (!conn || !conn.open) openConn(); }, 2000); });
+}
+function showJoin() { $('join').style.display = 'flex'; $('pad').style.display = 'none'; }
+$('go').onclick = connect;
+$('code').addEventListener('keydown', e => { if (e.key === 'Enter') connect(); });
+if ($('code').value.length === 4) connect();
+
+function send(m) { if (conn && conn.open) try { conn.send(m); } catch (e) {} }
+
+// What the laptop tells us: which character we are, health, ultimate charge, and which screen is showing.
+let wasReady = false;
+function onState(m) {
+  if (!m || m.t !== 'state') return;
+  state = m;
+  document.documentElement.style.setProperty('--c', m.color || '#8a7cff');
+  const who = $('who');
+  who.firstChild.textContent = m.name ? `P${m.player} ${m.rank ? m.rank + ' ' : ''}${m.name}` : 'Connected';
+  who.lastChild.textContent = m.name ? (m.ultName ? 'Ultimate: ' + m.ultName : '') : (m.waiting === 'join' ? 'Press JOIN to take a seat' : m.waiting === 'full' ? 'All seats are taken' : 'Waiting for the laptop to start a mission');
+  $('hpbar').firstChild.style.width = ((m.hp ?? 1) * 100) + '%';
+  $('ultbar').firstChild.style.width = ((m.ult ?? 0) * 100) + '%';
+  const ready = m.ult >= 1 && m.alive;
+  $('ultbar').classList.toggle('ready', !!ready); $('big').classList.toggle('ready', !!ready);
+  if (ready && !wasReady && navigator.vibrate) navigator.vibrate(120);
+  wasReady = ready;
+  const s = m.screen;
+  $('big').textContent = s === 'lobby' ? (m.name ? 'READY' : 'JOIN') : s === 'story' ? 'NEXT' : s === 'play' ? (m.alive === false ? 'DOWN' : 'ULT') : 'OK';
+  $('pick').style.display = s === 'lobby' && m.name ? 'flex' : 'none';
+  $('fire').style.display = s === 'play' ? 'block' : 'none';
+  document.body.classList.toggle('playing', s === 'play');
+  if (s !== 'play') setFire(false);
+  $('small').style.display = ['play', 'pause', 'stage', 'over', 'perk'].includes(s) ? 'flex' : 'none';
+  $('rhint').textContent = s === 'lobby' ? (m.name ? 'Pick your character with ◀ ▶' : '') : s === 'play' ? 'Hold FIRE to shoot, ULT when it glows' : s === 'perk' ? 'Team perk: ▲ ▼ to look, OK to choose' : ['stage', 'over', 'pause'].includes(s) ? '▲ ▼ to choose, OK to confirm' : '';
+}
+
+// Big button
+$('big').addEventListener('touchstart', e => { e.preventDefault(); if (navigator.vibrate) navigator.vibrate(30); send({ t: 'ult' }); }, { passive: false });
+$('big').addEventListener('click', () => send({ t: 'ult' }));   // desktop testing
+document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => send({ t: 'cycle', dir: +b.dataset.d }));
+document.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => send({ t: 'nav', dir: +b.dataset.nav }));
+$('pause').onclick = () => send({ t: 'pause' });
+
+// Fire button: held down = shooting. Its state rides along with the joystick messages.
+let firing = false;
+function setFire(on) { firing = on; $('fire').classList.toggle('on', on); }
+$('fire').addEventListener('touchstart', e => { e.preventDefault(); setFire(true); }, { passive: false });
+$('fire').addEventListener('touchend', e => { e.preventDefault(); setFire(false); }, { passive: false });
+$('fire').addEventListener('touchcancel', () => setFire(false));
+$('fire').addEventListener('mousedown', () => setFire(true));
+addEventListener('mouseup', () => setFire(false));
+
+// Joystick: touch anywhere on the left half; the ring appears where your thumb lands.
+const stick = $('stick'), base = $('base'), knob = $('knob');
+let touchId = null, sx = 0, sy = 0, dx = 0, dy = 0, lastSent = '';
+function place(el, x, y) { el.style.left = x + 'px'; el.style.top = y + 'px'; el.style.display = 'block'; }
+function startStick(id, x, y) { touchId = id; const r = stick.getBoundingClientRect(); sx = x - r.left; sy = y - r.top; place(base, sx, sy); place(knob, sx, sy); }
+function moveStick(x, y) {
+  const r = stick.getBoundingClientRect(); let vx = x - r.left - sx, vy = y - r.top - sy;
+  const m = Math.hypot(vx, vy), R = 60; if (m > R) { vx *= R / m; vy *= R / m; }
+  place(knob, sx + vx, sy + vy); dx = vx / R; dy = vy / R;
+}
+function endStick() { touchId = null; dx = dy = 0; base.style.display = knob.style.display = 'none'; }
+stick.addEventListener('touchstart', e => { e.preventDefault(); const t = e.changedTouches[0]; if (touchId === null) startStick(t.identifier, t.clientX, t.clientY); }, { passive: false });
+stick.addEventListener('touchmove', e => { e.preventDefault(); for (const t of e.changedTouches) if (t.identifier === touchId) moveStick(t.clientX, t.clientY); }, { passive: false });
+stick.addEventListener('touchend', e => { for (const t of e.changedTouches) if (t.identifier === touchId) endStick(); });
+stick.addEventListener('touchcancel', endStick);
+// mouse support, for testing on a computer
+stick.addEventListener('mousedown', e => { startStick('m', e.clientX, e.clientY); });
+addEventListener('mousemove', e => { if (touchId === 'm') moveStick(e.clientX, e.clientY); });
+addEventListener('mouseup', () => { if (touchId === 'm') endStick(); });
+
+// Send the stick about 30 times a second, but only when it changed (plus a keep-alive every half second).
+let lastT = 0;
+setInterval(() => {
+  const key = dx.toFixed(2) + ',' + dy.toFixed(2) + ',' + firing, now = Date.now();
+  if (key !== lastSent || now - lastT > 500) { send({ t: 'in', dx: +dx.toFixed(2), dy: +dy.toFixed(2), f: firing ? 1 : 0 }); lastSent = key; lastT = now; }
+}, 33);
+}
+</script>
+</body>
+</html>
